@@ -14,6 +14,7 @@ const bookingSchema = z.object({
     phone: z.string().regex(/^[6-9]\d{4}\s?\d{5}$/, 'Please enter a valid 10-digit Indian mobile number'),
     date: z.string().min(1, 'Approximate date is required'),
     guests: z.number().min(1, 'At least 1 guest required').max(20, 'Max 20 guests allowed'),
+    whatsappUpdates: z.boolean().optional(),
     bookingPreference: z.object({
         type: z.enum(['guide', 'company', 'general']),
         name: z.string().optional(),
@@ -67,6 +68,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
             phone: '',
             date: '',
             guests: 1,
+            whatsappUpdates: false,
         },
         mode: 'onChange' // Proactive validation: Validate on every keystroke
     });
@@ -78,6 +80,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
         if (isOpen) {
             setStep('form');
             setSubmitError('');
+            setValue('whatsappUpdates', false);
 
             if (user) {
                 const fullName = user.user_metadata?.full_name || '';
@@ -251,6 +254,13 @@ const BookingModal: React.FC<BookingModalProps> = ({
                                     {errors.guests && <p className="text-red-400 text-xs mt-1">{errors.guests.message}</p>}
                                 </div>
                             </div>
+
+                            {process.env.NEXT_PUBLIC_WHATSAPP_BOOKING_UPDATES === 'true' && (
+                                <label className="flex items-start gap-2 text-sm text-slate-300">
+                                    <input type="checkbox" className="mt-1 accent-yellow-400" {...register('whatsappUpdates')} />
+                                    Send confirmation and updates for this booking to my phone on WhatsApp. Reply STOP to unsubscribe.
+                                </label>
+                            )}
 
                             {submitError && (
                                 <p className="text-red-400 text-sm bg-red-950/40 p-3 rounded-none border border-red-800">

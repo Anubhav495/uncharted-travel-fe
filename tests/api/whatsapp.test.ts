@@ -1,0 +1,161 @@
+/** @jest-environment node */
+import { createHmac } from 'node:crypto';
+import { Readable } from 'node:stream';
+import type { NextApiRequest, NextApiResponse } from 'next';
+import webhook from '../../pages/api/webhooks/whatsapp';
+import worker from '../../pages/api/jobs/whatsapp';
+import { getAdminSupabase } from '@/lib/adminSupabase';
+
+jest.mock('@/lib/adminSupabase', () => ({ getAdminSupabase: jest.fn() }));
+
+const rpc = jest.fn();
+const update = jest.fn();
+const from = jest.fn();
+const fetchMock = jest.fn();
+const originalFetch = global.fetch;
+const originalEnvironment = process.env;
+
+function response() {
+    const res = { status: jest.fn(), end: jest.fn(), json: jest.fn(), setHeader: jest.fn(), send: jest.fn() };
+    res.status.mockReturnValue(res);
+    res.setHeader.mockReturnValue(res);
+    return res as unknown as NextApiResponse;
+}
+
+function webhookRequest(phoneNumberId = '123', signingSecret = 'meta-secret') {
+    const body = JSON.stringify({
+        object: 'whatsapp_business_account',
+        entry: [{
+            changes: [{
+                field: 'messages',
+                value: {
+                    metadata: { phone_number_id: phoneNumberId },
+                    messages: [{
+                        id: 'wamid.first',
+                        from: '919876543210',
+                        timestamp: '1780000000',
+                        type: 'text',
+                        text: { body: 'What does Hampta Pass cost?' },
+                    }],
+                },
+            }],
+        }],
+    });
+    const signature = createHmac('sha256', signingSecret).update(body).digest('hex');
+    return Object.assign(Readable.from([Buffer.from(body)]), {
+        method: 'POST',
+        headers: { 'x-hub-signature-256': `sha256=${signature}` },
+    }) as unknown as NextApiRequest;
+}
+
+beforeEach(() => {
+    jest.clearAllMocks();
+    process.env = {
+        ...originalEnvironment,
+        WHATSAPP_APP_SECRET: 'meta-secret',
+        WHATSAPP_VERIFY_TOKEN: 'verify-token',
+        WHATSAPP_PHONE_NUMBER_ID: '123',
+        WHATSAPP_ACCESS_TOKEN: 'test-access-token',
+        WHATSAPP_GRAPH_VERSION: 'v25.0',
+        WHATSAPP_QUEUE_SECRET: 'queue-secret',
+        WHATSAPP_TEMPLATE_REQUEST_RECEIVED: 'booking_request_received_v2',
+        WHATSAPP_TEMPLATE_BOOKING_CONFIRMED: 'booking_confirmed',
+        WHATSAPP_TEMPLATE_LANGUAGE: 'en',
+    };
+    global.fetch = fetchMock;
+    jest.mocked(getAdminSupabase).mockReturnValue({ rpc, from } as unknown as ReturnType<typeof getAdminSupabase>);
+});
+
+afterEach(() => {
+    process.env = originalEnvironment;
+    global.fetch = originalFetch;
+});
+
+it('returns the Meta challenge only when the token matches', async () => {
+    const res = response();
+    await webhook({
+        method: 'GET',
+        query: { 'hub.mode': 'subscribe', 'hub.verify_token': 'verify-token', 'hub.challenge': '12345' },
+    } as unknown as NextApiRequest, res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(res.send).toHaveBeenCalledWith('12345');
+});
+
+it('queues a catalogue reply for a signed inbound message without storing the question', async () => {
+    rpc.mockResolvedValue({ error: null });
+    const res = response();
+    await webhook(webhookRequest(), res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(rpc).toHaveBeenCalledWith('enqueue_whatsapp_reply', {
+        p_message_id: 'wamid.first',
+        p_recipient: '919876543210',
+        p_received_at: new Date(1780000000 * 1000).toISOString(),
+        p_text: expect.stringContaining('₹8,000'),
+        p_preference: null,
+    });
+});
+
+it.each([
+    ['123', 'invalid-secret', 401],
+    ['456', 'meta-secret', 200],
+])('ignores a webhook with an unexpected phone number or signature', async (number, secret, status) => {
+    const res = response();
+    await webhook(webhookRequest(number, secret), res);
+
+    expect(res.status).toHaveBeenCalledWith(status);
+    expect(rpc).not.toHaveBeenCalled();
+});
+
+it('requires the scheduler secret', async () => {
+    const res = response();
+    await worker({ method: 'POST', headers: {} } as NextApiRequest, res);
+
+    expect(res.status).toHaveBeenCalledWith(401);
+    expect(rpc).not.toHaveBeenCalled();
+});
+
+it.each([
+    ['pending', 'booking_request_received_v2', ['Hampta Pass Trek', '14 Jun 2027', '3', 'booking-id']],
+    ['confirmed', 'booking_confirmed', ['Hampta Pass Trek', 'booking-id']],
+])('uses the %s template with the correct fields and records provider acceptance', async (kind, name, fields) => {
+    rpc.mockResolvedValue({ data: [{
+        id: 1,
+        recipient: '919876543210',
+        kind,
+        attempts: 1,
+        expires_at: null,
+        payload: { trek: 'Hampta Pass Trek', bookingId: 'booking-id' },
+    }] });
+    const filters = { eq: jest.fn() };
+    filters.eq.mockReturnValue(filters);
+    update.mockReturnValue(filters);
+    from.mockImplementation((table) => {
+        if (table === 'whatsapp_messages') return { update };
+        const data = table === 'booking_requests' ? { approx_date: '2027-06-14', guests: 3 } : null;
+        const query = { select: jest.fn(), eq: jest.fn(), maybeSingle: jest.fn().mockResolvedValue({ data }) };
+        query.select.mockReturnValue(query);
+        query.eq.mockReturnValue(query);
+        return query;
+    });
+    fetchMock.mockResolvedValue({ ok: true });
+
+    const res = response();
+    await worker({ method: 'POST', headers: { authorization: 'Bearer queue-secret' } } as NextApiRequest, res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('https://graph.facebook.com/v25.0/123/messages');
+    expect(JSON.parse(init.body)).toMatchObject({
+        to: '919876543210',
+        type: 'template',
+        template: {
+            name,
+            language: { code: 'en' },
+            components: [{ type: 'body', parameters: fields.map((text) => ({ type: 'text', text })) }],
+        },
+    });
+    expect(from.mock.calls.some(([table]) => table === 'booking_requests')).toBe(kind === 'pending');
+    expect(update).toHaveBeenCalledWith({ state: 'sent' });
+});

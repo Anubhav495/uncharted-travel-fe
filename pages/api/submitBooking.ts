@@ -12,6 +12,7 @@ const bookingSchema = z.object({
     date: z.string().min(1).max(50),
     guests: z.number().int().min(1).max(20),
     trekTitle: z.string().trim().min(1).max(150),
+    whatsappUpdates: z.boolean().optional(),
     bookingPreference: z.object({
         type: z.enum(['guide', 'company', 'general']),
         name: z.string().max(150).optional(),
@@ -92,6 +93,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             trek_title: trekTitle,
             status: 'pending',
             user_id: user.id,
+            ...(result.data.whatsappUpdates && { whatsapp_opt_in: true }),
             provider_id: bookingPreference?.type !== 'general' ? bookingPreference?.id || null : null,
             provider_type: bookingPreference?.type !== 'general' ? bookingPreference?.type : null,
         })
