@@ -1,0 +1,115 @@
+import { timingSafeEqual } from 'node:crypto';
+import { treks } from '@/data/treks';
+
+const site = 'https://unchartedtravel.in';
+const support = 'hello@unchartedtravel.in';
+
+export function secretsMatch(value: unknown, secret: string): boolean {
+    if (typeof value !== 'string') return false;
+    const expected = Buffer.from(secret);
+    const received = Buffer.from(value);
+    return expected.length === received.length && timingSafeEqual(expected, received);
+}
+
+export function getWhatsAppReply(text: string | undefined) {
+    const message = (text ?? '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+    if (/^(stop|stop all|unsubscribe|opt out)$/.test(message)) {
+        return { preference: 'stop', text: 'You have unsubscribed from WhatsApp booking updates. Reply START to resume updates for bookings you opted into.' };
+    }
+    if (/^(start|subscribe|opt in)$/.test(message)) {
+        return { preference: 'start', text: 'WhatsApp updates are enabled for bookings you opted into. You can select WhatsApp updates when requesting availability for a new trek.' };
+    }
+
+    let reply: string;
+    const trek = treks.find(({ slug, title }) => {
+        const names = [slug.replace(/-/g, ' '), title.toLowerCase()]
+            .map((name) => name.replace(/[^a-z0-9]+/g, ' ').replace(/\btrek$/, '').trim());
+        return names.some((name) => ` ${message} `.includes(` ${name} `));
+    });
+
+    if (/\b(cancel|cancellation|refund|reschedule|change|human|agent|support|payment|pay)\b/.test(message)) {
+        reply = `For booking changes, payments, or other help, contact our team at ${support}.`;
+    } else if (/\b(status|confirmation|my booking|my enquiry|booking reference)\b/.test(message)) {
+        reply = `Sign in to check your booking status at ${site}/dashboard. If you need help, email ${support}.`;
+    } else if (/\b(book|booking|availability|available|dates)\b/.test(message)) {
+        const destination = trek ? `/destinations/${trek.slug}` : '/destinations';
+        reply = `To check availability, visit ${site}${destination}, open your trek, and select Check Availability. We'll follow up on your request.`;
+    } else if (trek) {
+        const bestTime = trek.bestTimeToVisit ? ` Best time to visit: ${trek.bestTimeToVisit}.` : '';
+        reply = `${trek.title} · ${trek.location} · ${trek.duration} · ${trek.difficulty}. Listed price: ${trek.price}.${bestTime} See the itinerary at ${site}/destinations/${trek.slug}.`;
+    } else if (/\b(treks?|destinations?|options|price|prices|cost|itinerary)\b/.test(message)) {
+        reply = `Browse treks, itineraries, and listed prices at ${site}/destinations. You can also reply with a trek name.`;
+    } else if (/^(hi|hello|hey|namaste|good morning|good evening)$/.test(message)) {
+        reply = `Hi! Thanks for messaging Uncharted Travel. Ask about a trek, checking availability, or finding your booking. You can reach our team at ${support}.`;
+    } else {
+        reply = `Thanks for messaging Uncharted Travel. I can help with trek information and checking availability. For other questions, contact our team at ${support}.`;
+    }
+
+    return { preference: null, text: reply };
+}
+
+export const bookingTemplates = {
+    pending: 'WHATSAPP_TEMPLATE_REQUEST_RECEIVED',
+    confirmed: 'WHATSAPP_TEMPLATE_BOOKING_CONFIRMED',
+    completed: 'WHATSAPP_TEMPLATE_BOOKING_COMPLETED',
+    cancelled: 'WHATSAPP_TEMPLATE_BOOKING_CANCELLED',
+} as const;
+
+export type WhatsAppMessage =
+    | { kind: 'reply'; payload: { text: string } }
+    | { kind: keyof typeof bookingTemplates; payload: { trek: string; bookingId: string } };
+
+export function getWhatsAppConfig() {
+    const { WHATSAPP_ACCESS_TOKEN: accessToken, WHATSAPP_PHONE_NUMBER_ID: phoneNumberId,
+        WHATSAPP_GRAPH_VERSION: graphVersion } = process.env;
+    if (!accessToken || !phoneNumberId || !/^\d+$/.test(phoneNumberId)
+        || !graphVersion || !/^v\d+\.\d+$/.test(graphVersion)) return null;
+
+    return { accessToken, endpoint: `https://graph.facebook.com/${graphVersion}/${phoneNumberId}/messages` };
+}
+
+export async function sendWhatsAppMessage(
+    config: NonNullable<ReturnType<typeof getWhatsAppConfig>>,
+    to: string,
+    message: WhatsAppMessage
+): Promise<'sent' | 'retry' | 'failed'> {
+    let contents;
+    if (message.kind === 'reply') {
+        contents = { type: 'text', text: { body: message.payload.text, preview_url: false } };
+    } else {
+        const name = process.env[bookingTemplates[message.kind]];
+        if (!name) return 'retry';
+
+        contents = {
+            type: 'template',
+            template: {
+                name,
+                language: { code: process.env.WHATSAPP_TEMPLATE_LANGUAGE || 'en' },
+                components: [{
+                    type: 'body',
+                    parameters: [message.payload.trek, message.payload.bookingId].map((text) => ({ type: 'text', text })),
+                }],
+            },
+        };
+    }
+
+    try {
+        const response = await fetch(config.endpoint, {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${config.accessToken}`, 'Content-Type': 'application/json' },
+            body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, ...contents }),
+            signal: AbortSignal.timeout(8000),
+        });
+        if (response.ok) return 'sent';
+
+        const error = await response.json().catch(() => null);
+        const code = error?.error?.code;
+        console.error('WhatsApp send rejected', { status: response.status, code });
+        return response.status === 429 || response.status >= 500 || error?.error?.is_transient
+            || [4, 17, 130429, 131048, 131056].includes(code) ? 'retry' : 'failed';
+    } catch {
+        console.error('WhatsApp send request failed');
+        return 'retry';
+    }
+}
