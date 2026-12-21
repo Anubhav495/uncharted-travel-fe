@@ -60,6 +60,16 @@ export type WhatsAppMessage =
     | { kind: 'reply'; payload: { text: string } }
     | { kind: keyof typeof bookingTemplates; payload: { trek: string; bookingId: string } };
 
+function formatPreferredDate(value: string): string {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return 'To be confirmed';
+    const date = new Date(`${value}T00:00:00Z`);
+    if (!Number.isFinite(date.getTime()) || date.toISOString().slice(0, 10) !== value) return 'To be confirmed';
+
+    return date.toLocaleDateString('en-GB', {
+        day: 'numeric', month: 'short', year: 'numeric', timeZone: 'UTC',
+    });
+}
+
 export function getWhatsAppConfig() {
     const { WHATSAPP_ACCESS_TOKEN: accessToken, WHATSAPP_PHONE_NUMBER_ID: phoneNumberId,
         WHATSAPP_GRAPH_VERSION: graphVersion } = process.env;
@@ -72,7 +82,8 @@ export function getWhatsAppConfig() {
 export async function sendWhatsAppMessage(
     config: NonNullable<ReturnType<typeof getWhatsAppConfig>>,
     to: string,
-    message: WhatsAppMessage
+    message: WhatsAppMessage,
+    requestDetails?: { approx_date: string; guests: number }
 ): Promise<'sent' | 'retry' | 'failed'> {
     let contents;
     if (message.kind === 'reply') {
@@ -81,6 +92,14 @@ export async function sendWhatsAppMessage(
         const name = process.env[bookingTemplates[message.kind]];
         if (!name) return 'retry';
 
+        const { trek, bookingId } = message.payload;
+        const fields = [trek];
+        if (message.kind === 'pending') {
+            if (!requestDetails) return 'failed';
+            fields.push(formatPreferredDate(requestDetails.approx_date), String(requestDetails.guests));
+        }
+        fields.push(bookingId);
+
         contents = {
             type: 'template',
             template: {
@@ -88,7 +107,7 @@ export async function sendWhatsAppMessage(
                 language: { code: process.env.WHATSAPP_TEMPLATE_LANGUAGE || 'en' },
                 components: [{
                     type: 'body',
-                    parameters: [message.payload.trek, message.payload.bookingId].map((text) => ({ type: 'text', text })),
+                    parameters: fields.map((text) => ({ type: 'text', text })),
                 }],
             },
         };

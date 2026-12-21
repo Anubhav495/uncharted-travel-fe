@@ -67,11 +67,11 @@ A modern travel platform that connects adventure seekers with local trekking gui
 The integration uses the Meta WhatsApp Cloud API. Travellers can opt in from the booking form. The first message acknowledges the request, and subsequent messages follow the booking's `confirmed`, `completed`, or `cancelled` status. Incoming WhatsApp messages get English replies using the trek catalogue, dashboard, and support email. `STOP` blocks booking updates for that WhatsApp number, and `START` resumes them for bookings with consent.
 
 1. In Meta, connect a WhatsApp Business Account and phone number to a WhatsApp-enabled app. Set `WHATSAPP_PHONE_NUMBER_ID`, `WHATSAPP_ACCESS_TOKEN` (a server token with `whatsapp_business_messaging` access for the number), `WHATSAPP_GRAPH_VERSION` (a supported version such as the one shown in API Setup), and `WHATSAPP_APP_SECRET` in your deployment. Choose separate random values for `WHATSAPP_VERIFY_TOKEN` and `WHATSAPP_QUEUE_SECRET`.
-2. In WhatsApp Manager, submit these utility templates. Use positional body variables `{{1}}` for the trek name and `{{2}}` for the booking reference. Set the template names and exact approved language code using the `WHATSAPP_TEMPLATE_*` variables in `.env.example`.
+2. In WhatsApp Manager, submit these utility templates. For the request acknowledgement, set `{{1}}` to the trek name, `{{2}}` to the preferred date, `{{3}}` to the guest count, and `{{4}}` to the booking reference. For the other templates, `{{1}}` is the trek name and `{{2}}` is the booking reference. Set the template names and exact approved language code using the `WHATSAPP_TEMPLATE_*` variables in `.env.example`. If you already submitted `booking_request_received`, submit `booking_request_received_v2` with these four variables and update `WHATSAPP_TEMPLATE_REQUEST_RECEIVED` after approval.
 
    | Template | Body |
    | --- | --- |
-   | `booking_request_received` | We received your request for {{1}}. Your booking reference is {{2}}. We'll send you an update when the booking status changes. |
+   | `booking_request_received_v2` | Thanks! We received your request for {{1}}. Preferred date: {{2}} · Guests: {{3}} · Ref: {{4}}. We'll be in touch soon about availability. |
    | `booking_confirmed` | Your booking for {{1}} is confirmed. Your booking reference is {{2}}. Sign in at https://unchartedtravel.in/dashboard to view your booking. |
    | `booking_completed` | Your booking for {{1}} has been marked complete. Your booking reference is {{2}}. |
    | `booking_cancelled` | Your booking for {{1}} has been cancelled. Your booking reference is {{2}}. If you need help, email hello@unchartedtravel.in. |

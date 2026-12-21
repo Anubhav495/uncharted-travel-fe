@@ -58,6 +58,7 @@ beforeEach(() => {
         WHATSAPP_ACCESS_TOKEN: 'test-access-token',
         WHATSAPP_GRAPH_VERSION: 'v25.0',
         WHATSAPP_QUEUE_SECRET: 'queue-secret',
+        WHATSAPP_TEMPLATE_REQUEST_RECEIVED: 'booking_request_received_v2',
         WHATSAPP_TEMPLATE_BOOKING_CONFIRMED: 'booking_confirmed',
         WHATSAPP_TEMPLATE_LANGUAGE: 'en',
     };
@@ -115,11 +116,14 @@ it('requires the scheduler secret', async () => {
     expect(rpc).not.toHaveBeenCalled();
 });
 
-it('uses the approved booking confirmation template and records provider acceptance', async () => {
+it.each([
+    ['pending', 'booking_request_received_v2', ['Hampta Pass Trek', '14 Jun 2027', '3', 'booking-id']],
+    ['confirmed', 'booking_confirmed', ['Hampta Pass Trek', 'booking-id']],
+])('uses the %s template with the correct fields and records provider acceptance', async (kind, name, fields) => {
     rpc.mockResolvedValue({ data: [{
         id: 1,
         recipient: '919876543210',
-        kind: 'confirmed',
+        kind,
         attempts: 1,
         expires_at: null,
         payload: { trek: 'Hampta Pass Trek', bookingId: 'booking-id' },
@@ -129,7 +133,8 @@ it('uses the approved booking confirmation template and records provider accepta
     update.mockReturnValue(filters);
     from.mockImplementation((table) => {
         if (table === 'whatsapp_messages') return { update };
-        const query = { select: jest.fn(), eq: jest.fn(), maybeSingle: jest.fn().mockResolvedValue({ data: null }) };
+        const data = table === 'booking_requests' ? { approx_date: '2027-06-14', guests: 3 } : null;
+        const query = { select: jest.fn(), eq: jest.fn(), maybeSingle: jest.fn().mockResolvedValue({ data }) };
         query.select.mockReturnValue(query);
         query.eq.mockReturnValue(query);
         return query;
@@ -146,13 +151,11 @@ it('uses the approved booking confirmation template and records provider accepta
         to: '919876543210',
         type: 'template',
         template: {
-            name: 'booking_confirmed',
+            name,
             language: { code: 'en' },
-            components: [{ type: 'body', parameters: [
-                { type: 'text', text: 'Hampta Pass Trek' },
-                { type: 'text', text: 'booking-id' },
-            ] }],
+            components: [{ type: 'body', parameters: fields.map((text) => ({ type: 'text', text })) }],
         },
     });
+    expect(from.mock.calls.some(([table]) => table === 'booking_requests')).toBe(kind === 'pending');
     expect(update).toHaveBeenCalledWith({ state: 'sent' });
 });

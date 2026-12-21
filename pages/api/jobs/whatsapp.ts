@@ -34,7 +34,18 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
                     if (preferenceError) throw preferenceError;
                     blocked = preference?.blocked === true;
                 }
-                if (!blocked) result = await sendWhatsAppMessage(config, job.recipient, job);
+                if (!blocked && job.kind === 'pending') {
+                    const { data: booking, error: bookingError } = await db.from('booking_requests')
+                        .select('approx_date, guests')
+                        .eq('id', job.payload.bookingId)
+                        .eq('phone', job.recipient.slice(2))
+                        .eq('whatsapp_opt_in', true)
+                        .maybeSingle();
+                    if (bookingError) throw bookingError;
+                    if (booking) result = await sendWhatsAppMessage(config, job.recipient, job, booking);
+                } else if (!blocked) {
+                    result = await sendWhatsAppMessage(config, job.recipient, job);
+                }
             }
 
             const retry = result === 'retry' && job.attempts < 5;
