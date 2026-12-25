@@ -1,3 +1,4 @@
+import { measure } from '@/lib/analytics/client';
 import React, { useState } from 'react';
 import { ChevronDown, ChevronUp, MapPin, TrendingDown, TrendingUp } from 'lucide-react';
 import { ItineraryDay } from '@/types/trek';
@@ -13,7 +14,7 @@ const TrekItinerary: React.FC<TrekItineraryProps> = ({ itinerary }) => {
         <section>
             <div className="mb-8 flex items-center justify-between gap-4">
                 <div>
-                    <h2 className="font-display text-3xl font-normal text-white border-l-4 border-yellow-400 pl-4">
+                    <h2 data-milestone="itinerary_seen" className="font-display text-3xl font-normal text-white border-l-4 border-yellow-400 pl-4">
                         Trail Itinerary
                     </h2>
                     <p className="text-slate-400 text-xs font-sans mt-1 pl-4">
@@ -21,7 +22,10 @@ const TrekItinerary: React.FC<TrekItineraryProps> = ({ itinerary }) => {
                 </div>
                 <button
                     type="button"
-                    onClick={() => setIsExpanded((expanded) => !expanded)}
+                    onClick={() => {
+                        if (!isExpanded) measure('itinerary_expanded');
+                        setIsExpanded((expanded) => !expanded);
+                    }}
                     className="flex items-center gap-2 border border-yellow-400/30 bg-yellow-400/10 hover:bg-yellow-400/20 px-4 py-2 text-xs font-sans uppercase tracking-widest text-yellow-400 font-bold transition-all cursor-pointer shadow-md"
                     aria-expanded={isExpanded}
                     aria-controls="trek-itinerary-days"
