@@ -1,5 +1,7 @@
 import '../src/index.css';
 import type { AppProps } from 'next/app';
+import { redact } from '@/lib/analytics/client';
+import { useEngagement } from '@/lib/analytics/engagement';
 import React from 'react';
 import { useRouter } from 'next/router';
 import { SessionProvider } from 'next-auth/react';
@@ -14,6 +16,7 @@ import { AuthProvider } from '../src/context/AuthContext';
 
 export default function App({ Component, pageProps }: AppProps) {
   const router = useRouter();
+  useEngagement((router.asPath || router.pathname).split(/[?#]/)[0]);
   const isRegistrationPage = router.pathname === '/register/guide';
   const isLoginPage = router.pathname === '/login';
   const headerVariant = isRegistrationPage ? 'minimal' : 'default';
@@ -50,8 +53,8 @@ export default function App({ Component, pageProps }: AppProps) {
             {!isLoginPage && <Header variant={headerVariant} />}
             <Component {...pageProps} />
             {!isRegistrationPage && !isLoginPage && <Footer />}
-            <Analytics />
-            <SpeedInsights />
+            <Analytics beforeSend={redact} />
+            <SpeedInsights beforeSend={redact} />
           </div>
         </AuthProvider>
       </ToastProvider>

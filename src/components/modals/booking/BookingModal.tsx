@@ -1,3 +1,4 @@
+import { measure } from '@/lib/analytics/client';
 import React, { useState, useEffect, useRef } from 'react';
 import { HiX } from 'react-icons/hi';
 import { Calendar, Users, Mail, Phone, User, CheckCircle } from 'lucide-react';
@@ -73,6 +74,16 @@ const BookingModal: React.FC<BookingModalProps> = ({
 
     const modalContentRef = useRef<HTMLDivElement>(null);
 
+    const started = useRef(false);
+    const opened = useRef(false);
+    useEffect(() => {
+        if (isOpen && !opened.current) {
+            started.current = false;
+            measure('form_opened');
+        }
+        opened.current = isOpen;
+    }, [isOpen]);
+
     // Effect to handle modal open state and pre-fill user data
     useEffect(() => {
         if (isOpen) {
@@ -146,7 +157,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
                             </h2>
                             <p className="text-sm text-slate-300 mt-1">For <span className="font-semibold text-yellow-400">{trekTitle}</span></p>
                         </div>
-                        <button onClick={onClose} className="p-2 rounded-none hover:bg-slate-700 text-slate-400 hover:text-white transition-colors">
+                        <button onClick={() => { measure('form_closed'); onClose(); }} className="p-2 rounded-none hover:bg-slate-700 text-slate-400 hover:text-white transition-colors">
                             <HiX className="w-6 h-6" />
                         </button>
                     </div>
@@ -155,7 +166,18 @@ const BookingModal: React.FC<BookingModalProps> = ({
                 {/* Body */}
                 <div className="p-4 sm:p-6 overflow-y-auto">
                     {step === 'form' ? (
-                        <form onSubmit={handleSubmit(onFormSubmit)} className="space-y-4">
+                        <form
+                            onChangeCapture={() => {
+                                if (!started.current) measure('form_started');
+                                started.current = true;
+                            }}
+                            onSubmit={handleSubmit(onFormSubmit, invalid => {
+                                for (const name of ['name', 'email', 'phone', 'date', 'guests'] as const) {
+                                    if (invalid[name]) measure(`invalid_${name}`);
+                                }
+                            })}
+                            className="space-y-4"
+                        >
                             {/* Personal Details */}
                             <div className="space-y-4">
                                 <div>

@@ -18,7 +18,7 @@ const GalleryPreview: React.FC<GalleryPreviewProps> = ({ images, trekSlug, trekT
     return (
         <section>
             <div className="mb-6">
-                <h2 className="font-display text-3xl font-normal text-white border-l-4 border-yellow-400 pl-4">
+                <h2 data-milestone="gallery_seen" className="font-display text-3xl font-normal text-white border-l-4 border-yellow-400 pl-4">
                     Gallery
                 </h2>
             </div>
