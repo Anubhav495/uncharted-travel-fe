@@ -1,5 +1,11 @@
--- Service-only, no account identifiers or raw URLs. Apply after schema.sql.
+-- Standalone analytics project only. No application schema is required.
 begin;
+do $$
+begin
+    if to_regclass('public.booking_requests') is not null then
+        raise exception 'Run this script on the separate analytics project, not the booking database';
+    end if;
+end $$;
 create table if not exists public.analytics_events (
     id text primary key,
     at timestamptz not null,
