@@ -1,7 +1,7 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
 import { getAdminSupabase } from '@/lib/adminSupabase';
 import { getWhatsAppConfig, secretsMatch, sendWhatsAppMessage, type WhatsAppMessage } from '@/lib/whatsapp';
-import { findWhatsAppPilotBooking, getWhatsAppPilotEmail } from '@/lib/whatsappPilot';
+import { findWhatsAppPilotBooking, getWhatsAppPilotEmails } from '@/lib/whatsappPilot';
 
 type Job = WhatsAppMessage & { id: number; recipient: string; attempts: number; expires_at: string | null };
 
@@ -15,8 +15,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (!secret) return res.status(503).end();
     if (!secretsMatch(req.headers.authorization, `Bearer ${secret}`)) return res.status(401).end();
 
-    const pilotEmail = getWhatsAppPilotEmail();
-    if (!pilotEmail) return res.status(200).json({ processed: 0 });
+    const pilotEmails = getWhatsAppPilotEmails();
+    if (pilotEmails.length === 0) return res.status(200).json({ processed: 0 });
 
     const config = getWhatsAppConfig();
     if (!config) return res.status(503).end();
@@ -33,7 +33,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             } else if (!job.expires_at || Date.parse(job.expires_at) > Date.now()) {
                 const bookingId = job.kind === 'reply' ? undefined : job.payload.bookingId;
                 const booking = (job.kind === 'reply' || bookingId)
-                    ? await findWhatsAppPilotBooking(db, pilotEmail, job.recipient, bookingId)
+                    ? await findWhatsAppPilotBooking(db, pilotEmails, job.recipient, bookingId)
                     : null;
                 if (booking && job.kind === 'reply') {
                     result = await sendWhatsAppMessage(config, job.recipient, job);

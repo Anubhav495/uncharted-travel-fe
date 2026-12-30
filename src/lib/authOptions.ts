@@ -1,7 +1,7 @@
 import type { NextAuthOptions } from 'next-auth';
 import GoogleProvider from 'next-auth/providers/google';
 import { getAdminSupabase } from './adminSupabase';
-import { getWhatsAppPilotEmail } from './whatsappPilot';
+import { getWhatsAppPilotEmails } from './whatsappPilot';
 
 export const authOptions: NextAuthOptions = {
     providers: [
@@ -54,7 +54,7 @@ export const authOptions: NextAuthOptions = {
         },
         async session({ session }) {
             if (!session.user?.email) return session;
-            session.whatsappPilotEnabled = session.user.email === getWhatsAppPilotEmail();
+            session.whatsappPilotEnabled = getWhatsAppPilotEmails().includes(session.user.email);
 
             try {
                 const { data } = await getAdminSupabase()

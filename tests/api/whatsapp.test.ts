@@ -8,6 +8,7 @@ import worker from '../../pages/api/jobs/whatsapp';
 import { getAdminSupabase } from '@/lib/adminSupabase';
 import { getAuthenticatedUser } from '@/lib/apiAuth';
 import { sendBookingNotification } from '@/lib/telegram';
+import { getWhatsAppPilotEmails } from '@/lib/whatsappPilot';
 
 jest.mock('@/lib/adminSupabase', () => ({ getAdminSupabase: jest.fn() }));
 jest.mock('@/lib/apiAuth', () => ({ getAuthenticatedUser: jest.fn() }));
@@ -20,13 +21,16 @@ const fetchMock = jest.fn();
 const originalFetch = global.fetch;
 const originalEnvironment = process.env;
 const pilotEmail = 'pilot@example.test';
+const secondPilotEmail = 'second-pilot@example.test';
+const legacyPilotEmail = 'legacy@example.test';
 
 function bookingQuery(data: unknown) {
     const query = {
-        select: jest.fn(), eq: jest.fn(), limit: jest.fn(), maybeSingle: jest.fn().mockResolvedValue({ data }),
+        select: jest.fn(), eq: jest.fn(), in: jest.fn(), limit: jest.fn(), maybeSingle: jest.fn().mockResolvedValue({ data }),
     };
     query.select.mockReturnValue(query);
     query.eq.mockReturnValue(query);
+    query.in.mockReturnValue(query);
     query.limit.mockReturnValue(query);
     return query;
 }
@@ -69,7 +73,8 @@ beforeEach(() => {
     process.env = {
         ...originalEnvironment,
         WHATSAPP_PILOT_ENABLED: 'true',
-        WHATSAPP_PILOT_EMAIL: pilotEmail,
+        WHATSAPP_PILOT_EMAILS: `${pilotEmail}, ${secondPilotEmail}, ,${pilotEmail}`,
+        WHATSAPP_PILOT_EMAIL: legacyPilotEmail,
         WHATSAPP_APP_SECRET: 'meta-secret',
         WHATSAPP_VERIFY_TOKEN: 'verify-token',
         WHATSAPP_PHONE_NUMBER_ID: '123',
@@ -109,7 +114,7 @@ it('queues a catalogue reply for a signed inbound message without storing the qu
     await webhook(webhookRequest(), res);
 
     expect(res.status).toHaveBeenCalledWith(200);
-    expect(booking.eq).toHaveBeenCalledWith('email', pilotEmail);
+    expect(booking.in).toHaveBeenCalledWith('email', [pilotEmail, secondPilotEmail]);
     expect(booking.eq).toHaveBeenCalledWith('phone', '9876543210');
     expect(booking.eq).toHaveBeenCalledWith('whatsapp_opt_in', true);
     expect(rpc).toHaveBeenCalledWith('enqueue_whatsapp_reply', {
@@ -135,7 +140,7 @@ it.each([
     ['true', ''],
 ])('pauses all messaging when the pilot flag is %s and email is %j', async (flag, email) => {
     process.env.WHATSAPP_PILOT_ENABLED = flag;
-    process.env.WHATSAPP_PILOT_EMAIL = email;
+    process.env.WHATSAPP_PILOT_EMAILS = email;
     const webhookResponse = response();
     const workerResponse = response();
 
@@ -148,10 +153,17 @@ it.each([
     expect(fetchMock).not.toHaveBeenCalled();
 });
 
+it('keeps the legacy single-email setting when the allowlist is unset', () => {
+    delete process.env.WHATSAPP_PILOT_EMAILS;
+    expect(getWhatsAppPilotEmails()).toEqual([legacyPilotEmail]);
+});
+
 it.each([
     [pilotEmail, 'true', true],
+    [secondPilotEmail, 'true', true],
     [pilotEmail, 'false', false],
     ['other@example.test', 'true', false],
+    [legacyPilotEmail, 'true', false],
 ])('uses the authenticated email %s and flag %s to determine booking opt-in', async (email, flag, allowed) => {
     process.env.WHATSAPP_PILOT_ENABLED = flag;
     jest.mocked(getAuthenticatedUser).mockResolvedValue({ id: 'user-id', email, name: 'Test Traveller' });
@@ -210,7 +222,7 @@ it('skips queued notifications and replies outside the pilot', async () => {
     await worker({ method: 'POST', headers: { authorization: 'Bearer queue-secret' } } as NextApiRequest, res);
 
     expect(res.json).toHaveBeenCalledWith({ processed: 2 });
-    expect(booking.eq).toHaveBeenCalledWith('email', pilotEmail);
+    expect(booking.in).toHaveBeenCalledWith('email', [pilotEmail, secondPilotEmail]);
     expect(booking.eq).toHaveBeenCalledWith('id', 'booking-id');
     expect(fetchMock).not.toHaveBeenCalled();
     expect(update.mock.calls).toEqual([[{ state: 'skipped' }], [{ state: 'skipped' }]]);

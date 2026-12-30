@@ -3,7 +3,7 @@ import { createHmac } from 'node:crypto';
 import * as z from 'zod';
 import { getAdminSupabase } from '@/lib/adminSupabase';
 import { getWhatsAppReply, secretsMatch } from '@/lib/whatsapp';
-import { findWhatsAppPilotBooking, getWhatsAppPilotEmail } from '@/lib/whatsappPilot';
+import { findWhatsAppPilotBooking, getWhatsAppPilotEmails } from '@/lib/whatsappPilot';
 
 export const config = { api: { bodyParser: false } };
 
@@ -64,8 +64,8 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     const signature = `sha256=${createHmac('sha256', appSecret).update(rawBody).digest('hex')}`;
     if (!secretsMatch(req.headers['x-hub-signature-256'], signature)) return res.status(401).end();
 
-    const pilotEmail = getWhatsAppPilotEmail();
-    if (!pilotEmail) return res.status(200).end();
+    const pilotEmails = getWhatsAppPilotEmails();
+    if (pilotEmails.length === 0) return res.status(200).end();
 
     let body: unknown;
     try {
@@ -89,7 +89,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
                     if (!parsed.success || parsed.data.type === 'system') continue;
                     const { id, from, timestamp, type, text } = parsed.data;
                     const db = getAdminSupabase();
-                    if (!await findWhatsAppPilotBooking(db, pilotEmail, from)) continue;
+                    if (!await findWhatsAppPilotBooking(db, pilotEmails, from)) continue;
 
                     const reply = getWhatsAppReply(type === 'text' ? text?.body : undefined);
                     const { error } = await db.rpc('enqueue_whatsapp_reply', {
