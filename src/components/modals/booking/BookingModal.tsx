@@ -49,7 +49,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
     bookingPreference,
     onSubmit,
 }) => {
-    const { user } = useAuth();
+    const { user, session } = useAuth();
     const [step, setStep] = useState<'form' | 'success'>('form');
     const [submitError, setSubmitError] = useState('');
 
@@ -255,7 +255,7 @@ const BookingModal: React.FC<BookingModalProps> = ({
                                 </div>
                             </div>
 
-                            {process.env.NEXT_PUBLIC_WHATSAPP_BOOKING_UPDATES === 'true' && (
+                            {session?.whatsappPilotEnabled === true && (
                                 <label className="flex items-start gap-2 text-sm text-slate-300">
                                     <input type="checkbox" className="mt-1 accent-yellow-400" {...register('whatsappUpdates')} />
                                     Send confirmation and updates for this booking to my phone on WhatsApp. Reply STOP to unsubscribe.

@@ -3,6 +3,7 @@ import * as z from 'zod';
 import { getAuthenticatedUser } from '@/lib/apiAuth';
 import { getAdminSupabase } from '@/lib/adminSupabase';
 import { sendBookingNotification } from '@/lib/telegram';
+import { getWhatsAppPilotEmail } from '@/lib/whatsappPilot';
 import { treks } from '@/data/treks';
 
 const bookingSchema = z.object({
@@ -93,7 +94,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             trek_title: trekTitle,
             status: 'pending',
             user_id: user.id,
-            ...(result.data.whatsappUpdates && { whatsapp_opt_in: true }),
+            ...(result.data.whatsappUpdates && user.email === getWhatsAppPilotEmail() && { whatsapp_opt_in: true }),
             provider_id: bookingPreference?.type !== 'general' ? bookingPreference?.id || null : null,
             provider_type: bookingPreference?.type !== 'general' ? bookingPreference?.type : null,
         })

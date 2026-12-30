@@ -2,11 +2,16 @@
 import { createHmac } from 'node:crypto';
 import { Readable } from 'node:stream';
 import type { NextApiRequest, NextApiResponse } from 'next';
+import submitBooking from '../../pages/api/submitBooking';
 import webhook from '../../pages/api/webhooks/whatsapp';
 import worker from '../../pages/api/jobs/whatsapp';
 import { getAdminSupabase } from '@/lib/adminSupabase';
+import { getAuthenticatedUser } from '@/lib/apiAuth';
+import { sendBookingNotification } from '@/lib/telegram';
 
 jest.mock('@/lib/adminSupabase', () => ({ getAdminSupabase: jest.fn() }));
+jest.mock('@/lib/apiAuth', () => ({ getAuthenticatedUser: jest.fn() }));
+jest.mock('@/lib/telegram', () => ({ sendBookingNotification: jest.fn() }));
 
 const rpc = jest.fn();
 const update = jest.fn();
@@ -14,6 +19,17 @@ const from = jest.fn();
 const fetchMock = jest.fn();
 const originalFetch = global.fetch;
 const originalEnvironment = process.env;
+const pilotEmail = 'pilot@example.test';
+
+function bookingQuery(data: unknown) {
+    const query = {
+        select: jest.fn(), eq: jest.fn(), limit: jest.fn(), maybeSingle: jest.fn().mockResolvedValue({ data }),
+    };
+    query.select.mockReturnValue(query);
+    query.eq.mockReturnValue(query);
+    query.limit.mockReturnValue(query);
+    return query;
+}
 
 function response() {
     const res = { status: jest.fn(), end: jest.fn(), json: jest.fn(), setHeader: jest.fn(), send: jest.fn() };
@@ -52,6 +68,8 @@ beforeEach(() => {
     jest.clearAllMocks();
     process.env = {
         ...originalEnvironment,
+        WHATSAPP_PILOT_ENABLED: 'true',
+        WHATSAPP_PILOT_EMAIL: pilotEmail,
         WHATSAPP_APP_SECRET: 'meta-secret',
         WHATSAPP_VERIFY_TOKEN: 'verify-token',
         WHATSAPP_PHONE_NUMBER_ID: '123',
@@ -85,10 +103,15 @@ it('returns the Meta challenge only when the token matches', async () => {
 
 it('queues a catalogue reply for a signed inbound message without storing the question', async () => {
     rpc.mockResolvedValue({ error: null });
+    const booking = bookingQuery({ status: 'pending' });
+    from.mockReturnValue(booking);
     const res = response();
     await webhook(webhookRequest(), res);
 
     expect(res.status).toHaveBeenCalledWith(200);
+    expect(booking.eq).toHaveBeenCalledWith('email', pilotEmail);
+    expect(booking.eq).toHaveBeenCalledWith('phone', '9876543210');
+    expect(booking.eq).toHaveBeenCalledWith('whatsapp_opt_in', true);
     expect(rpc).toHaveBeenCalledWith('enqueue_whatsapp_reply', {
         p_message_id: 'wamid.first',
         p_recipient: '919876543210',
@@ -96,6 +119,61 @@ it('queues a catalogue reply for a signed inbound message without storing the qu
         p_text: expect.stringContaining('₹8,000'),
         p_preference: null,
     });
+});
+
+it('does not reply to a number outside the pilot', async () => {
+    from.mockReturnValue(bookingQuery(null));
+    const res = response();
+    await webhook(webhookRequest(), res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(rpc).not.toHaveBeenCalled();
+});
+
+it.each([
+    ['false', pilotEmail],
+    ['true', ''],
+])('pauses all messaging when the pilot flag is %s and email is %j', async (flag, email) => {
+    process.env.WHATSAPP_PILOT_ENABLED = flag;
+    process.env.WHATSAPP_PILOT_EMAIL = email;
+    const webhookResponse = response();
+    const workerResponse = response();
+
+    await webhook(webhookRequest(), webhookResponse);
+    await worker({ method: 'POST', headers: { authorization: 'Bearer queue-secret' } } as NextApiRequest, workerResponse);
+
+    expect(webhookResponse.status).toHaveBeenCalledWith(200);
+    expect(workerResponse.json).toHaveBeenCalledWith({ processed: 0 });
+    expect(getAdminSupabase).not.toHaveBeenCalled();
+    expect(fetchMock).not.toHaveBeenCalled();
+});
+
+it.each([
+    [pilotEmail, 'true', true],
+    [pilotEmail, 'false', false],
+    ['other@example.test', 'true', false],
+])('uses the authenticated email %s and flag %s to determine booking opt-in', async (email, flag, allowed) => {
+    process.env.WHATSAPP_PILOT_ENABLED = flag;
+    jest.mocked(getAuthenticatedUser).mockResolvedValue({ id: 'user-id', email, name: 'Test Traveller' });
+    const insert = jest.fn().mockReturnValue({
+        select: jest.fn().mockReturnValue({ single: jest.fn().mockResolvedValue({ data: { id: 'booking-id' } }) }),
+    });
+    from.mockReturnValue({ ...bookingQuery(null), insert });
+    const res = response();
+
+    await submitBooking({ method: 'POST', body: {
+        name: 'Test Traveller', email: pilotEmail, phone: '9876543210', date: '2027-06-14',
+        guests: 3, trekTitle: 'Hampta Pass Trek', whatsappUpdates: true,
+    } } as NextApiRequest, res);
+
+    expect(res.status).toHaveBeenCalledWith(201);
+    expect(insert.mock.calls[0][0]).toMatchObject({ email });
+    if (allowed) {
+        expect(insert.mock.calls[0][0]).toHaveProperty('whatsapp_opt_in', true);
+    } else {
+        expect(insert.mock.calls[0][0]).not.toHaveProperty('whatsapp_opt_in');
+    }
+    expect(sendBookingNotification).toHaveBeenCalled();
 });
 
 it.each([
@@ -115,6 +193,27 @@ it('requires the scheduler secret', async () => {
 
     expect(res.status).toHaveBeenCalledWith(401);
     expect(rpc).not.toHaveBeenCalled();
+});
+
+it('skips queued notifications and replies outside the pilot', async () => {
+    rpc.mockResolvedValue({ data: [
+        { kind: 'completed', recipient: '919876543210', payload: { bookingId: 'booking-id' }, attempts: 1, id: 1 },
+        { kind: 'reply', recipient: '919876543210', payload: { text: 'hi' }, attempts: 1, id: 2 },
+    ] });
+    const booking = bookingQuery(null);
+    const filters = { eq: jest.fn() };
+    filters.eq.mockReturnValue(filters);
+    update.mockReturnValue(filters);
+    from.mockImplementation(table => table === 'whatsapp_messages' ? { update } : booking);
+    const res = response();
+
+    await worker({ method: 'POST', headers: { authorization: 'Bearer queue-secret' } } as NextApiRequest, res);
+
+    expect(res.json).toHaveBeenCalledWith({ processed: 2 });
+    expect(booking.eq).toHaveBeenCalledWith('email', pilotEmail);
+    expect(booking.eq).toHaveBeenCalledWith('id', 'booking-id');
+    expect(fetchMock).not.toHaveBeenCalled();
+    expect(update.mock.calls).toEqual([[{ state: 'skipped' }], [{ state: 'skipped' }]]);
 });
 
 it.each([
@@ -139,10 +238,7 @@ it.each([
         const data = table === 'booking_requests'
             ? { approx_date: '2027-06-14', guests: 3, assigned_guide_name: assignedGuide, status: 'pending' }
             : null;
-        const query = { select: jest.fn(), eq: jest.fn(), maybeSingle: jest.fn().mockResolvedValue({ data }) };
-        query.select.mockReturnValue(query);
-        query.eq.mockReturnValue(query);
-        return query;
+        return bookingQuery(data);
     });
     fetchMock.mockResolvedValue({ ok: true });
 
@@ -150,7 +246,7 @@ it.each([
     await worker({ method: 'POST', headers: { authorization: 'Bearer queue-secret' } } as NextApiRequest, res);
 
     expect(res.status).toHaveBeenCalledWith(200);
-    expect(from.mock.calls.some(([table]) => table === 'booking_requests')).toBe(kind !== 'completed');
+    expect(from).toHaveBeenCalledWith('booking_requests');
     if (!fields) {
         expect(fetchMock).not.toHaveBeenCalled();
         expect(update).toHaveBeenCalledWith({ state: 'skipped' });

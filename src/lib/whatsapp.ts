@@ -59,7 +59,7 @@ export type WhatsAppMessage =
     | { kind: 'reply'; payload: { text: string } }
     | { kind: 'pending'; payload: { trek: string; bookingId: string } }
     | { kind: 'guide_assigned'; payload: { guideName: string; trek: string; bookingId: string } }
-    | { kind: 'completed'; payload: { trek: string } };
+    | { kind: 'completed'; payload: { trek: string; bookingId: string } };
 
 function formatPreferredDate(value: string): string {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return 'To be confirmed';
