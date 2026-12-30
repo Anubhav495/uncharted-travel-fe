@@ -51,14 +51,15 @@ export function getWhatsAppReply(text: string | undefined) {
 
 export const bookingTemplates = {
     pending: 'WHATSAPP_TEMPLATE_REQUEST_RECEIVED',
-    confirmed: 'WHATSAPP_TEMPLATE_BOOKING_CONFIRMED',
+    guide_assigned: 'WHATSAPP_TEMPLATE_GUIDE_ASSIGNED',
     completed: 'WHATSAPP_TEMPLATE_BOOKING_COMPLETED',
-    cancelled: 'WHATSAPP_TEMPLATE_BOOKING_CANCELLED',
 } as const;
 
 export type WhatsAppMessage =
     | { kind: 'reply'; payload: { text: string } }
-    | { kind: keyof typeof bookingTemplates; payload: { trek: string; bookingId: string } };
+    | { kind: 'pending'; payload: { trek: string; bookingId: string } }
+    | { kind: 'guide_assigned'; payload: { guideName: string; trek: string; bookingId: string } }
+    | { kind: 'completed'; payload: { trek: string } };
 
 function formatPreferredDate(value: string): string {
     if (!/^\d{4}-\d{2}-\d{2}$/.test(value)) return 'To be confirmed';
@@ -92,13 +93,12 @@ export async function sendWhatsAppMessage(
         const name = process.env[bookingTemplates[message.kind]];
         if (!name) return 'retry';
 
-        const { trek, bookingId } = message.payload;
-        const fields = [trek];
+        const fields = [message.payload.trek];
         if (message.kind === 'pending') {
             if (!requestDetails) return 'failed';
             fields.push(formatPreferredDate(requestDetails.approx_date), String(requestDetails.guests));
         }
-        fields.push(bookingId);
+        if (message.kind === 'guide_assigned') fields.unshift(message.payload.guideName);
 
         contents = {
             type: 'template',

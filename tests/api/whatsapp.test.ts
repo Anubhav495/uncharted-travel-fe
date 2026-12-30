@@ -59,7 +59,8 @@ beforeEach(() => {
         WHATSAPP_GRAPH_VERSION: 'v25.0',
         WHATSAPP_QUEUE_SECRET: 'queue-secret',
         WHATSAPP_TEMPLATE_REQUEST_RECEIVED: 'booking_request_received_v2',
-        WHATSAPP_TEMPLATE_BOOKING_CONFIRMED: 'booking_confirmed',
+        WHATSAPP_TEMPLATE_GUIDE_ASSIGNED: 'booking_guide_assigned',
+        WHATSAPP_TEMPLATE_BOOKING_COMPLETED: 'booking_completed',
         WHATSAPP_TEMPLATE_LANGUAGE: 'en',
     };
     global.fetch = fetchMock;
@@ -117,23 +118,27 @@ it('requires the scheduler secret', async () => {
 });
 
 it.each([
-    ['pending', 'booking_request_received_v2', ['Hampta Pass Trek', '14 Jun 2027', '3', 'booking-id']],
-    ['confirmed', 'booking_confirmed', ['Hampta Pass Trek', 'booking-id']],
-])('uses the %s template with the correct fields and records provider acceptance', async (kind, name, fields) => {
+    ['pending', 'booking_request_received_v2', ['Hampta Pass Trek', '14 Jun 2027', '3'], 'Aarav Sharma'],
+    ['guide_assigned', 'booking_guide_assigned', ['Aarav Sharma', 'Hampta Pass Trek'], 'Aarav Sharma'],
+    ['completed', 'booking_completed', ['Hampta Pass Trek'], 'Aarav Sharma'],
+    ['guide_assigned', 'booking_guide_assigned', null, 'New Guide'],
+])('handles %s delivery for %s with expected fields %j', async (kind, name, fields, assignedGuide) => {
     rpc.mockResolvedValue({ data: [{
         id: 1,
         recipient: '919876543210',
         kind,
         attempts: 1,
         expires_at: null,
-        payload: { trek: 'Hampta Pass Trek', bookingId: 'booking-id' },
+        payload: { trek: 'Hampta Pass Trek', bookingId: 'booking-id', guideName: 'Aarav Sharma' },
     }] });
     const filters = { eq: jest.fn() };
     filters.eq.mockReturnValue(filters);
     update.mockReturnValue(filters);
     from.mockImplementation((table) => {
         if (table === 'whatsapp_messages') return { update };
-        const data = table === 'booking_requests' ? { approx_date: '2027-06-14', guests: 3 } : null;
+        const data = table === 'booking_requests'
+            ? { approx_date: '2027-06-14', guests: 3, assigned_guide_name: assignedGuide, status: 'pending' }
+            : null;
         const query = { select: jest.fn(), eq: jest.fn(), maybeSingle: jest.fn().mockResolvedValue({ data }) };
         query.select.mockReturnValue(query);
         query.eq.mockReturnValue(query);
@@ -145,6 +150,12 @@ it.each([
     await worker({ method: 'POST', headers: { authorization: 'Bearer queue-secret' } } as NextApiRequest, res);
 
     expect(res.status).toHaveBeenCalledWith(200);
+    expect(from.mock.calls.some(([table]) => table === 'booking_requests')).toBe(kind !== 'completed');
+    if (!fields) {
+        expect(fetchMock).not.toHaveBeenCalled();
+        expect(update).toHaveBeenCalledWith({ state: 'skipped' });
+        return;
+    }
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('https://graph.facebook.com/v25.0/123/messages');
     expect(JSON.parse(init.body)).toMatchObject({
@@ -156,6 +167,5 @@ it.each([
             components: [{ type: 'body', parameters: fields.map((text) => ({ type: 'text', text })) }],
         },
     });
-    expect(from.mock.calls.some(([table]) => table === 'booking_requests')).toBe(kind === 'pending');
     expect(update).toHaveBeenCalledWith({ state: 'sent' });
 });
