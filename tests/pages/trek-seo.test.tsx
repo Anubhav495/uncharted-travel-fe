@@ -225,6 +225,25 @@ describe('trek page SEO', () => {
         expect(returnUrl.searchParams.get('providerName')).toBe(sarPassTrek.guides![0].name);
     });
 
+    it.each([true, false])('shows WhatsApp opt-in only when the session is pilot-enabled (%s)', (pilotEnabled) => {
+        jest.mocked(useAuth).mockReturnValue({
+            user: { id: 'test-user', email: 'trekker@example.com', user_metadata: { full_name: 'Test Trekker' } },
+            session: { whatsappPilotEnabled: pilotEnabled },
+        } as ReturnType<typeof useAuth>);
+
+        render(<TrekDetailsPage trek={sarPassTrek} />);
+        fireEvent.click(screen.getByRole('button', { name: 'Request This Guide' }));
+
+        const modal = within(screen.getByRole('dialog'));
+        const checkbox = modal.queryByRole('checkbox', { name: /send confirmation and updates/i });
+        if (pilotEnabled) {
+            expect(checkbox).toBeInTheDocument();
+            expect(checkbox).not.toBeChecked();
+        } else {
+            expect(checkbox).not.toBeInTheDocument();
+        }
+    });
+
     it.each([
         ['guide', 'Pritam Negi', 'Request with Pritam Negi'],
         ['company', 'Pritam tour and travels 99', 'Request Availability'],
