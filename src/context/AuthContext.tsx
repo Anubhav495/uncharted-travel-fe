@@ -1,3 +1,4 @@
+import { measureAuth } from '@/lib/analytics/client';
 import React, { createContext, useContext } from 'react';
 import { useSession, signIn, signOut as nextAuthSignOut } from 'next-auth/react';
 import type { Session } from 'next-auth';
@@ -61,6 +62,7 @@ export const AuthProvider = ({ children }: { children: React.ReactNode }) => {
                 prompt: "select_account"
             });
         } catch (error) {
+            measureAuth('auth_error');
             console.error('Error logging in with Google:', error);
             showToast('Something went wrong. Please try again.', 'error');
         }

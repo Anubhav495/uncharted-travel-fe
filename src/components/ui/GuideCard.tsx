@@ -100,6 +100,7 @@ const GuideCard: React.FC<GuideCardProps> = ({ guide, onBook }) => {
                 {onBook && (
                     <button
                         type="button"
+                        data-milestone="guide_seen"
                         onClick={() => onBook(guide.id, guide.name, 'guide')}
                         className="mt-6 w-full bg-yellow-400 hover:bg-yellow-300 text-slate-900 py-3 px-5 text-xs uppercase tracking-widest font-sans font-bold transition-all shadow-md active:scale-95 flex items-center justify-center gap-2 cursor-pointer"
                     >

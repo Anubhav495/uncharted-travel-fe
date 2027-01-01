@@ -1,3 +1,4 @@
+import { measure, measureAuth, rememberIntent } from '@/lib/analytics/client';
 import React, { useState, useEffect } from 'react';
 import type { GetStaticPaths, GetStaticProps } from 'next';
 import { useRouter } from 'next/router';
@@ -62,6 +63,7 @@ const TrekDetailsPage = ({ trek }: TrekDetailsPageProps) => {
     useEffect(() => {
         const handleBookAction = async () => {
             if (router.isReady && user && router.query.action === 'book' && trek) {
+                measureAuth('auth_returned', trek.slug);
                 const providerType = router.query.providerType;
                 if (providerType === 'guide' && typeof router.query.providerId === 'string') {
                     setBookingPreference({
@@ -77,6 +79,7 @@ const TrekDetailsPage = ({ trek }: TrekDetailsPageProps) => {
                 const data = response.ok ? await response.json() : { hasEnquired: false };
 
                 if (data.hasEnquired) {
+                    measure('already_pending');
                     setHasEnquired(true);
                     showToast('You already have an active request for this trek.', 'info');
                 } else {
@@ -101,8 +104,10 @@ const TrekDetailsPage = ({ trek }: TrekDetailsPageProps) => {
 
     const handleRequestInfo = async (id?: string, name?: string) => {
         const type = id ? 'guide' : 'general';
+        measure('request_clicked', { detail: type, signedIn: Boolean(user) });
         setBookingPreference({ id, name, type });
         if (!user) {
+            rememberIntent(trek.slug);
             let returnPath = `/destinations/${trek.slug}?action=book`;
             if (type !== 'general' && id) {
                 returnPath += `&providerType=${encodeURIComponent(type)}&providerId=${encodeURIComponent(id)}&providerName=${encodeURIComponent(name || '')}`;
@@ -114,6 +119,8 @@ const TrekDetailsPage = ({ trek }: TrekDetailsPageProps) => {
     };
 
     const handleBookingSubmit = async (data: BookingFormData): Promise<boolean> => {
+        const page = '/destinations/' + trek.slug;
+        measure('enquiry_submitted', { page });
         try {
             const response = await fetch('/api/submitBooking', {
                 method: 'POST',
@@ -126,7 +133,13 @@ const TrekDetailsPage = ({ trek }: TrekDetailsPageProps) => {
                 }),
             });
 
+            if (response.status === 201) measure('confirmation_received', { page });
             if (!response.ok) {
+                if (response.status === 409) measure('already_pending', { page });
+                else measure('submission_failed', {
+                    page, detail: response.status === 400 ? 'validation' : response.status === 401 ? 'auth'
+                        : response.status >= 500 ? 'server' : 'other',
+                });
                 showToast('Something went wrong. Please try again.', 'error');
                 return false;
             }
@@ -134,6 +147,7 @@ const TrekDetailsPage = ({ trek }: TrekDetailsPageProps) => {
             setHasEnquired(true); // Update UI immediately
             return true;
         } catch (error) {
+            measure('submission_failed', { page, detail: 'network' });
             console.error(error);
             showToast('Something went wrong.', 'error');
             return false;
@@ -226,7 +240,7 @@ const TrekDetailsPage = ({ trek }: TrekDetailsPageProps) => {
                     <div className="lg:col-span-2 space-y-14">
                         {/* Overview */}
                         <section>
-                            <h2 className="font-display text-3xl font-normal text-white mb-4 border-l-4 border-yellow-400 pl-4">Overview</h2>
+                            <h2 className="font-display text-3xl font-normal text-white mb-4 border-l-4 border-yellow-400 pl-4" data-milestone="overview_seen">Overview</h2>
                             <p className="text-base sm:text-lg leading-relaxed text-slate-300 font-sans font-normal">
                                 {trek.overview}
                             </p>
@@ -234,7 +248,7 @@ const TrekDetailsPage = ({ trek }: TrekDetailsPageProps) => {
 
                         {/* Highlights */}
                         <section>
-                            <h2 className="font-display text-3xl font-normal text-white mb-6 border-l-4 border-yellow-400 pl-4">Highlights</h2>
+                            <h2 className="font-display text-3xl font-normal text-white mb-6 border-l-4 border-yellow-400 pl-4" data-milestone="highlights_seen">Highlights</h2>
                             <ul className="grid gap-3">
                                 {trek.highlights?.map((highlight) => (
                                     <li key={highlight} className="flex items-start gap-4 p-4 bg-slate-800/70 border border-slate-700 hover:border-slate-600 transition-colors">
@@ -262,7 +276,7 @@ const TrekDetailsPage = ({ trek }: TrekDetailsPageProps) => {
                         {/* Local Guides */}
                         {totalGuides > 0 && (
                             <section>
-                                <h2 className="font-display text-3xl font-normal text-white mb-6 border-l-4 border-yellow-400 pl-4">Local Guides</h2>
+                                <h2 className="font-display text-3xl font-normal text-white mb-6 border-l-4 border-yellow-400 pl-4" data-milestone="guides_seen">Local Guides</h2>
                                 <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
                                     {visibleGuides.map((guide) => (
                                         <div key={guide.id} className="h-full">
@@ -312,7 +326,7 @@ const TrekDetailsPage = ({ trek }: TrekDetailsPageProps) => {
                                         <span className="text-slate-200">{trek.difficulty}</span>
                                     </div>
                                     <div className="flex justify-between items-center py-2.5 border-b border-slate-700/60">
-                                        <span className="text-slate-400">Price</span>
+                                        <span className="text-slate-400" data-milestone="price_seen">Price</span>
                                         <span className="text-base text-yellow-400 font-bold">{trek.price}</span>
                                     </div>
                                 </div>
@@ -328,6 +342,7 @@ const TrekDetailsPage = ({ trek }: TrekDetailsPageProps) => {
                                 </button>
                             ) : (
                                 <button
+                                    data-milestone="request_seen"
                                     onClick={() => handleRequestInfo()}
                                     className="w-full bg-yellow-400 text-slate-900 hover:bg-yellow-300 font-bold py-3.5 text-xs uppercase tracking-widest flex items-center justify-center gap-2 transition-all cursor-pointer shadow-lg font-sans"
                                 >
