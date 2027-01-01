@@ -10,6 +10,46 @@ interface BookingNotification {
     bookingId: string;
 }
 
+function postTelegramMessage(token: string, chatId: string, text: string, parseMode?: 'HTML', signal?: AbortSignal) {
+    return fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ chat_id: chatId, text, parse_mode: parseMode }),
+        signal,
+    });
+}
+
+export async function sendWhatsAppFailureAlert(alert: {
+    message_id: number;
+    kind: string;
+    booking_id: string | null;
+    failure_reason: string | null;
+    message_attempts: number;
+}): Promise<boolean> {
+    const { TELEGRAM_BOT_TOKEN: token, TELEGRAM_CHAT_ID: chatId } = process.env;
+    if (!token || !chatId) {
+        console.error('Telegram credentials are missing for WhatsApp failure alerts');
+        return false;
+    }
+
+    const message = [
+        'WhatsApp delivery failed',
+        `Queue message: ${alert.message_id} (${alert.kind})`,
+        ...(alert.booking_id ? [`Booking reference: ${alert.booking_id}`] : []),
+        `Send attempts: ${alert.message_attempts}`,
+        `Reason: ${alert.failure_reason || 'No error detail was returned'}`,
+    ].join('\n');
+
+    try {
+        const response = await postTelegramMessage(token, chatId, message, undefined, AbortSignal.timeout(8000));
+        if (response.ok) return true;
+        console.error('Telegram rejected WhatsApp failure alert', { status: response.status });
+    } catch {
+        console.error('Telegram request failed for WhatsApp failure alert');
+    }
+    return false;
+}
+
 export async function sendBookingNotification(booking: BookingNotification) {
     const TELEGRAM_BOT_TOKEN = process.env.TELEGRAM_BOT_TOKEN;
     const TELEGRAM_CHAT_ID = process.env.TELEGRAM_CHAT_ID;
@@ -34,17 +74,7 @@ export async function sendBookingNotification(booking: BookingNotification) {
     `.trim();
 
     try {
-        const url = `https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/sendMessage`;
-
-        const response = await fetch(url, {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                chat_id: TELEGRAM_CHAT_ID,
-                text: message,
-                parse_mode: 'HTML',
-            }),
-        });
+        const response = await postTelegramMessage(TELEGRAM_BOT_TOKEN, TELEGRAM_CHAT_ID, message, 'HTML');
 
         if (!response.ok) {
             const error = await response.json();
