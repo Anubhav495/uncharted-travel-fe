@@ -1,3 +1,4 @@
+import { enabled, measure } from '@/lib/analytics/client';
 import React, { useState } from 'react';
 import { useRouter } from 'next/router';
 import { Search } from 'lucide-react';
@@ -33,6 +34,12 @@ const DestinationsGrid: React.FC<DestinationsGridProps> = ({ mobileView }) => {
         ].some(val => val.toLowerCase().includes(normalizedQuery));
         return matchesCategory && matchesSearch;
     });
+
+    React.useEffect(() => {
+        if (!enabled() || !normalizedQuery) return;
+        const timeout = window.setTimeout(() => measure(filteredTreks.length ? 'search_results' : 'search_empty'), 700);
+        return () => window.clearTimeout(timeout);
+    }, [normalizedQuery, filteredTreks.length]);
 
     const handleBook = (slug: string) => {
         router.push(`/destinations/${slug}`);

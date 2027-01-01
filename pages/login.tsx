@@ -1,4 +1,5 @@
-﻿import React, { useEffect, useState } from 'react';
+﻿import { measureAuth } from '@/lib/analytics/client';
+import React, { useEffect, useState } from 'react';
 import dynamic from 'next/dynamic';
 import { useRouter } from 'next/router';
 import { ArrowLeft, Loader2 } from 'lucide-react';
@@ -34,6 +35,7 @@ export default function LoginPage() {
 
         try {
             showToast('Signing in with Google...', 'info');
+            measureAuth('google_clicked');
             await loginWithGoogle(returnUrl);
         } catch (err: any) {
             setError(err?.message || 'Google authentication failed. Please try again.');
