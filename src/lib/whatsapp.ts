@@ -98,7 +98,7 @@ export async function sendWhatsAppMessage(
         const name = process.env[setting];
         if (!name) return { state: 'retry', reason: `Missing template setting ${setting}` };
 
-        const fields = [message.payload.trek];
+        const fields = message.kind === 'completed' ? [] : [message.payload.trek];
         if (message.kind === 'pending') {
             if (!requestDetails) return { state: 'failed', reason: 'Enquiry details are missing' };
             fields.push(formatPreferredDate(requestDetails.approx_date), String(requestDetails.guests));
@@ -110,10 +110,12 @@ export async function sendWhatsAppMessage(
             template: {
                 name,
                 language: { code: process.env.WHATSAPP_TEMPLATE_LANGUAGE || 'en' },
-                components: [{
-                    type: 'body',
-                    parameters: fields.map((text) => ({ type: 'text', text })),
-                }],
+                ...(fields.length > 0 && {
+                    components: [{
+                        type: 'body',
+                        parameters: fields.map((text) => ({ type: 'text', text })),
+                    }],
+                }),
             },
         };
     }
