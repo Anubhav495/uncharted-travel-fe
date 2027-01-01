@@ -71,17 +71,20 @@ function formatPreferredDate(value: string): string {
     });
 }
 
-export function getWhatsAppConfig() {
+type WhatsAppConfig = { accessToken: string; endpoint: string };
+
+export function getWhatsAppConfig(): { config: WhatsAppConfig } | { invalidSetting: string } {
     const { WHATSAPP_ACCESS_TOKEN: accessToken, WHATSAPP_PHONE_NUMBER_ID: phoneNumberId,
         WHATSAPP_GRAPH_VERSION: graphVersion } = process.env;
-    if (!accessToken || !phoneNumberId || !/^\d+$/.test(phoneNumberId)
-        || !graphVersion || !/^v\d+\.\d+$/.test(graphVersion)) return null;
+    if (!accessToken?.trim()) return { invalidSetting: 'WHATSAPP_ACCESS_TOKEN' };
+    if (!phoneNumberId || !/^\d+$/.test(phoneNumberId)) return { invalidSetting: 'WHATSAPP_PHONE_NUMBER_ID' };
+    if (!graphVersion || !/^v\d+\.\d+$/.test(graphVersion)) return { invalidSetting: 'WHATSAPP_GRAPH_VERSION' };
 
-    return { accessToken, endpoint: `https://graph.facebook.com/${graphVersion}/${phoneNumberId}/messages` };
+    return { config: { accessToken, endpoint: `https://graph.facebook.com/${graphVersion}/${phoneNumberId}/messages` } };
 }
 
 export async function sendWhatsAppMessage(
-    config: NonNullable<ReturnType<typeof getWhatsAppConfig>>,
+    config: WhatsAppConfig,
     to: string,
     message: WhatsAppMessage,
     requestDetails?: { approx_date: string; guests: number }

@@ -12,20 +12,30 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     }
 
     const secret = process.env.WHATSAPP_QUEUE_SECRET;
-    if (!secret) return res.status(503).end();
+    if (!secret) {
+        console.error('WhatsApp worker setting is missing', { setting: 'WHATSAPP_QUEUE_SECRET' });
+        return res.status(503).end();
+    }
     if (!secretsMatch(req.headers.authorization, `Bearer ${secret}`)) return res.status(401).end();
 
     const pilotEmails = getWhatsAppPilotEmails();
     if (pilotEmails.length === 0) return res.status(200).json({ processed: 0 });
 
-    const config = getWhatsAppConfig();
-    if (!config) return res.status(503).end();
+    const sender = getWhatsAppConfig();
+    if ('invalidSetting' in sender) {
+        console.error('WhatsApp sender setting is missing or invalid', { setting: sender.invalidSetting });
+        return res.status(503).json({ error: 'invalid_sender_setting', setting: sender.invalidSetting });
+    }
+    const { config } = sender;
 
+    let stage = 'initialize_supabase';
     try {
         const db = getAdminSupabase();
+        stage = 'claim_messages';
         const { data, error } = await db.rpc('claim_whatsapp_messages');
         if (error) throw error;
 
+        stage = 'process_messages';
         const results = await Promise.allSettled((data as Job[]).map(async (job) => {
             let result: Awaited<ReturnType<typeof sendWhatsAppMessage>> | 'skipped' = 'skipped';
             if (job.attempts > 5) {
@@ -63,8 +73,11 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
 
         if (results.some(({ status }) => status === 'rejected')) throw new Error('Queue processing failed');
         return res.status(200).json({ processed: results.length });
-    } catch {
-        console.error('Could not process WhatsApp queue');
-        return res.status(503).end();
+    } catch (error) {
+        const code = error && typeof error === 'object' && 'code' in error
+            && typeof error.code === 'string' && /^(?:[0-9A-Z]{5}|PGRST\d{3})$/.test(error.code)
+            ? error.code : undefined;
+        console.error('Could not process WhatsApp queue', { stage, code });
+        return res.status(503).json({ error: 'queue_unavailable', stage, code });
     }
 }
