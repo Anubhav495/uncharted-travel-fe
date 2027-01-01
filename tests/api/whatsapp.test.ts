@@ -311,7 +311,7 @@ it('skips queued notifications and replies outside the pilot', async () => {
 it.each([
     ['pending', 'booking_request_received_v2', ['Hampta Pass Trek', '14 Jun 2027', '3'], 'Aarav Sharma'],
     ['guide_assigned', 'booking_guide_assigned', ['Aarav Sharma', 'Hampta Pass Trek'], 'Aarav Sharma'],
-    ['completed', 'booking_completed', ['Hampta Pass Trek'], 'Aarav Sharma'],
+    ['completed', 'booking_completed', [], 'Aarav Sharma'],
     ['guide_assigned', 'booking_guide_assigned', null, 'New Guide'],
 ])('handles %s delivery for %s with expected fields %j', async (kind, name, fields, assignedGuide) => {
     rpc.mockResolvedValueOnce({ data: [{
@@ -347,15 +347,18 @@ it.each([
     }
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('https://graph.facebook.com/v25.0/123/messages');
-    expect(JSON.parse(init.body)).toMatchObject({
+    const payload = JSON.parse(init.body);
+    expect(payload).toMatchObject({
         to: '919876543210',
         biz_opaque_callback_data: dispatchId,
         type: 'template',
-        template: {
-            name,
-            language: { code: 'en' },
+    });
+    expect(payload.template).toEqual({
+        name,
+        language: { code: 'en' },
+        ...(fields.length > 0 && {
             components: [{ type: 'body', parameters: fields.map((text) => ({ type: 'text', text })) }],
-        },
+        }),
     });
     expect(update).toHaveBeenCalledWith({ state: 'sent' });
 });
