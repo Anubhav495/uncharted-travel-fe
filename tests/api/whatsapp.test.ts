@@ -207,6 +207,40 @@ it('requires the scheduler secret', async () => {
     expect(rpc).not.toHaveBeenCalled();
 });
 
+it.each([
+    ['WHATSAPP_ACCESS_TOKEN', ''],
+    ['WHATSAPP_PHONE_NUMBER_ID', '+91 not a Meta phone ID'],
+    ['WHATSAPP_GRAPH_VERSION', '25.0'],
+])('reports the invalid sender setting %s to an authorized scheduler', async (setting, value) => {
+    process.env[setting] = value;
+    const res = response();
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+        await worker({ method: 'POST', headers: { authorization: 'Bearer queue-secret' } } as NextApiRequest, res);
+
+        expect(res.status).toHaveBeenCalledWith(503);
+        expect(res.json).toHaveBeenCalledWith({ error: 'invalid_sender_setting', setting });
+        expect(rpc).not.toHaveBeenCalled();
+    } finally {
+        log.mockRestore();
+    }
+});
+
+it('reports a Supabase claim error code without including the provider error text', async () => {
+    rpc.mockResolvedValue({ error: { code: 'PGRST202', message: 'private database error detail' } });
+    const res = response();
+    const log = jest.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+        await worker({ method: 'POST', headers: { authorization: 'Bearer queue-secret' } } as NextApiRequest, res);
+
+        expect(res.status).toHaveBeenCalledWith(503);
+        expect(res.json).toHaveBeenCalledWith({ error: 'queue_unavailable', stage: 'claim_messages', code: 'PGRST202' });
+        expect(log).toHaveBeenCalledWith('Could not process WhatsApp queue', { stage: 'claim_messages', code: 'PGRST202' });
+    } finally {
+        log.mockRestore();
+    }
+});
+
 it('skips queued notifications and replies outside the pilot', async () => {
     rpc.mockResolvedValue({ data: [
         { kind: 'completed', recipient: '919876543210', payload: { bookingId: 'booking-id' }, attempts: 1, id: 1 },
