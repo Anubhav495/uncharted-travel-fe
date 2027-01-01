@@ -17,6 +17,13 @@ const envelope = z.object({
 const messageEvent = z.object({
     metadata: z.object({ phone_number_id: z.string() }),
     messages: z.array(z.unknown()).optional(),
+    statuses: z.array(z.unknown()).optional(),
+});
+
+const failedDelivery = z.object({
+    status: z.literal('failed'),
+    biz_opaque_callback_data: z.uuid(),
+    errors: z.array(z.object({ code: z.number().int() })).optional(),
 });
 
 const inboundMessage = z.object({
@@ -65,7 +72,6 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
     if (!secretsMatch(req.headers['x-hub-signature-256'], signature)) return res.status(401).end();
 
     const pilotEmails = getWhatsAppPilotEmails();
-    if (pilotEmails.length === 0) return res.status(200).end();
 
     let body: unknown;
     try {
@@ -84,6 +90,22 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
                 const value = messageEvent.safeParse(change.value);
                 if (!value.success || value.data.metadata.phone_number_id !== phoneNumberId) continue;
 
+                for (const status of value.data.statuses ?? []) {
+                    const delivery = failedDelivery.safeParse(status);
+                    if (!delivery.success) continue;
+                    const { biz_opaque_callback_data: dispatchId, errors } = delivery.data;
+                    const code = errors?.[0]?.code;
+                    const { error } = await getAdminSupabase().from('whatsapp_messages')
+                        .update({ state: 'failed', failure_reason: code === undefined
+                            ? 'Meta reported a delivery failure'
+                            : `Meta reported a delivery failure (code ${code})` })
+                        .eq('dispatch_id', dispatchId)
+                        .gt('attempts', 0)
+                        .in('state', ['processing', 'queued', 'sent']);
+                    if (error) throw error;
+                }
+
+                if (pilotEmails.length === 0) continue;
                 for (const incoming of value.data.messages ?? []) {
                     const parsed = inboundMessage.safeParse(incoming);
                     if (!parsed.success || parsed.data.type === 'system') continue;
@@ -104,7 +126,7 @@ export default async function handler(req: NextApiRequest, res: NextApiResponse)
             }
         }
     } catch {
-        console.error('Could not enqueue WhatsApp reply');
+        console.error('Could not process WhatsApp webhook');
         return res.status(503).end();
     }
 

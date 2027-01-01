@@ -7,12 +7,12 @@ import webhook from '../../pages/api/webhooks/whatsapp';
 import worker from '../../pages/api/jobs/whatsapp';
 import { getAdminSupabase } from '@/lib/adminSupabase';
 import { getAuthenticatedUser } from '@/lib/apiAuth';
-import { sendBookingNotification } from '@/lib/telegram';
+import { sendBookingNotification, sendWhatsAppFailureAlert } from '@/lib/telegram';
 import { getWhatsAppPilotEmails } from '@/lib/whatsappPilot';
 
 jest.mock('@/lib/adminSupabase', () => ({ getAdminSupabase: jest.fn() }));
 jest.mock('@/lib/apiAuth', () => ({ getAuthenticatedUser: jest.fn() }));
-jest.mock('@/lib/telegram', () => ({ sendBookingNotification: jest.fn() }));
+jest.mock('@/lib/telegram', () => ({ sendBookingNotification: jest.fn(), sendWhatsAppFailureAlert: jest.fn() }));
 
 const rpc = jest.fn();
 const update = jest.fn();
@@ -23,6 +23,7 @@ const originalEnvironment = process.env;
 const pilotEmail = 'pilot@example.test';
 const secondPilotEmail = 'second-pilot@example.test';
 const legacyPilotEmail = 'legacy@example.test';
+const dispatchId = 'f4b650ae-d2c2-4e3c-8dce-63c8a195b91e';
 
 function bookingQuery(data: unknown) {
     const query = {
@@ -42,7 +43,7 @@ function response() {
     return res as unknown as NextApiResponse;
 }
 
-function webhookRequest(phoneNumberId = '123', signingSecret = 'meta-secret') {
+function webhookRequest(phoneNumberId = '123', signingSecret = 'meta-secret', statuses?: unknown[]) {
     const body = JSON.stringify({
         object: 'whatsapp_business_account',
         entry: [{
@@ -50,13 +51,13 @@ function webhookRequest(phoneNumberId = '123', signingSecret = 'meta-secret') {
                 field: 'messages',
                 value: {
                     metadata: { phone_number_id: phoneNumberId },
-                    messages: [{
+                    ...(statuses ? { statuses } : { messages: [{
                         id: 'wamid.first',
                         from: '919876543210',
                         timestamp: '1780000000',
                         type: 'text',
                         text: { body: 'What does Hampta Pass cost?' },
-                    }],
+                    }] }),
                 },
             }],
         }],
@@ -70,6 +71,7 @@ function webhookRequest(phoneNumberId = '123', signingSecret = 'meta-secret') {
 
 beforeEach(() => {
     jest.clearAllMocks();
+    rpc.mockReset().mockResolvedValue({ data: [] });
     process.env = {
         ...originalEnvironment,
         WHATSAPP_PILOT_ENABLED: 'true',
@@ -207,6 +209,50 @@ it('requires the scheduler secret', async () => {
     expect(rpc).not.toHaveBeenCalled();
 });
 
+it('records a signed Meta delivery failure for the current dispatch only', async () => {
+    const filters = { eq: jest.fn(), gt: jest.fn(), in: jest.fn().mockResolvedValue({ error: null }) };
+    filters.eq.mockReturnValue(filters);
+    filters.gt.mockReturnValue(filters);
+    update.mockReturnValue(filters);
+    from.mockReturnValue({ update });
+    const res = response();
+
+    await webhook(webhookRequest('123', 'meta-secret', [
+        { status: 'failed', errors: [{ code: 131026 }] },
+        { status: 'failed', biz_opaque_callback_data: dispatchId, errors: [{ code: 131026 }] },
+    ]), res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(update).toHaveBeenCalledTimes(1);
+    expect(update).toHaveBeenCalledWith({ state: 'failed', failure_reason: 'Meta reported a delivery failure (code 131026)' });
+    expect(filters.eq).toHaveBeenCalledWith('dispatch_id', dispatchId);
+    expect(filters.gt).toHaveBeenCalledWith('attempts', 0);
+    expect(filters.in).toHaveBeenCalledWith('state', ['processing', 'queued', 'sent']);
+});
+
+it.each([true, false])('handles a Telegram failure alert when Telegram accepts it (%s)', async (accepted) => {
+    const alert = {
+        id: 2, attempts: 1, message_id: 1, kind: 'pending', booking_id: 'booking-id',
+        message_attempts: 2, failure_reason: 'Meta reported a delivery failure (code 131026)',
+    };
+    rpc.mockResolvedValueOnce({ data: [] }).mockResolvedValueOnce({ data: [alert] });
+    jest.mocked(sendWhatsAppFailureAlert).mockResolvedValue(accepted);
+    const filters = { eq: jest.fn(), is: jest.fn().mockResolvedValue({ error: null }) };
+    filters.eq.mockReturnValue(filters);
+    update.mockReturnValue(filters);
+    from.mockReturnValue({ update });
+    const res = response();
+
+    await worker({ method: 'POST', headers: { authorization: 'Bearer queue-secret' } } as NextApiRequest, res);
+
+    expect(res.status).toHaveBeenCalledWith(200);
+    expect(rpc).toHaveBeenCalledWith('claim_whatsapp_failure_alerts');
+    expect(sendWhatsAppFailureAlert).toHaveBeenCalledWith(alert);
+    expect(update).toHaveBeenCalledWith(accepted
+        ? { sent_at: expect.any(String) }
+        : { available_at: expect.any(String) });
+});
+
 it.each([
     ['WHATSAPP_ACCESS_TOKEN', ''],
     ['WHATSAPP_PHONE_NUMBER_ID', '+91 not a Meta phone ID'],
@@ -242,7 +288,7 @@ it('reports a Supabase claim error code without including the provider error tex
 });
 
 it('skips queued notifications and replies outside the pilot', async () => {
-    rpc.mockResolvedValue({ data: [
+    rpc.mockResolvedValueOnce({ data: [
         { kind: 'completed', recipient: '919876543210', payload: { bookingId: 'booking-id' }, attempts: 1, id: 1 },
         { kind: 'reply', recipient: '919876543210', payload: { text: 'hi' }, attempts: 1, id: 2 },
     ] });
@@ -268,12 +314,13 @@ it.each([
     ['completed', 'booking_completed', ['Hampta Pass Trek'], 'Aarav Sharma'],
     ['guide_assigned', 'booking_guide_assigned', null, 'New Guide'],
 ])('handles %s delivery for %s with expected fields %j', async (kind, name, fields, assignedGuide) => {
-    rpc.mockResolvedValue({ data: [{
+    rpc.mockResolvedValueOnce({ data: [{
         id: 1,
         recipient: '919876543210',
         kind,
         attempts: 1,
         expires_at: null,
+        dispatch_id: dispatchId,
         payload: { trek: 'Hampta Pass Trek', bookingId: 'booking-id', guideName: 'Aarav Sharma' },
     }] });
     const filters = { eq: jest.fn() };
@@ -302,6 +349,7 @@ it.each([
     expect(url).toBe('https://graph.facebook.com/v25.0/123/messages');
     expect(JSON.parse(init.body)).toMatchObject({
         to: '919876543210',
+        biz_opaque_callback_data: dispatchId,
         type: 'template',
         template: {
             name,

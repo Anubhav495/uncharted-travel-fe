@@ -87,18 +87,20 @@ export async function sendWhatsAppMessage(
     config: WhatsAppConfig,
     to: string,
     message: WhatsAppMessage,
+    dispatchId: string,
     requestDetails?: { approx_date: string; guests: number }
-): Promise<'sent' | 'retry' | 'failed'> {
+): Promise<{ state: 'sent' } | { state: 'retry' | 'failed'; reason: string }> {
     let contents;
     if (message.kind === 'reply') {
         contents = { type: 'text', text: { body: message.payload.text, preview_url: false } };
     } else {
-        const name = process.env[bookingTemplates[message.kind]];
-        if (!name) return 'retry';
+        const setting = bookingTemplates[message.kind];
+        const name = process.env[setting];
+        if (!name) return { state: 'retry', reason: `Missing template setting ${setting}` };
 
         const fields = [message.payload.trek];
         if (message.kind === 'pending') {
-            if (!requestDetails) return 'failed';
+            if (!requestDetails) return { state: 'failed', reason: 'Enquiry details are missing' };
             fields.push(formatPreferredDate(requestDetails.approx_date), String(requestDetails.guests));
         }
         if (message.kind === 'guide_assigned') fields.unshift(message.payload.guideName);
@@ -120,18 +122,25 @@ export async function sendWhatsAppMessage(
         const response = await fetch(config.endpoint, {
             method: 'POST',
             headers: { Authorization: `Bearer ${config.accessToken}`, 'Content-Type': 'application/json' },
-            body: JSON.stringify({ messaging_product: 'whatsapp', recipient_type: 'individual', to, ...contents }),
+            body: JSON.stringify({
+                messaging_product: 'whatsapp', recipient_type: 'individual', to,
+                biz_opaque_callback_data: dispatchId, ...contents,
+            }),
             signal: AbortSignal.timeout(8000),
         });
-        if (response.ok) return 'sent';
+        if (response.ok) return { state: 'sent' };
 
         const error = await response.json().catch(() => null);
-        const code = error?.error?.code;
+        const code = Number.isInteger(error?.error?.code) ? error.error.code as number : undefined;
         console.error('WhatsApp send rejected', { status: response.status, code });
-        return response.status === 429 || response.status >= 500 || error?.error?.is_transient
-            || [4, 17, 130429, 131048, 131056].includes(code) ? 'retry' : 'failed';
+        const retry = response.status === 429 || response.status >= 500 || error?.error?.is_transient
+            || (code !== undefined && [4, 17, 130429, 131048, 131056].includes(code));
+        return {
+            state: retry ? 'retry' : 'failed',
+            reason: `Meta rejected the send (HTTP ${response.status}${code === undefined ? '' : `, code ${code}`})`,
+        };
     } catch {
         console.error('WhatsApp send request failed');
-        return 'retry';
+        return { state: 'retry', reason: 'The request to Meta failed or timed out' };
     }
 }
