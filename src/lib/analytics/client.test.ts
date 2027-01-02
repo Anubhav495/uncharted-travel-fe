@@ -1,6 +1,7 @@
 import { track } from '@vercel/analytics';
 import { measure, measureAuth, redact, rememberIntent } from './client';
-import { observeEngagement } from './engagement';
+import { renderHook } from '@testing-library/react';
+import { observeEngagement, useEngagement } from './engagement';
 
 jest.mock('@vercel/analytics', () => ({ track: jest.fn() }));
 
@@ -59,4 +60,36 @@ test('pagehide, hidden time, idle intervals and repeated cleanup do not inflate 
     jest.advanceTimersByTime(90000);
     cleanup();
     expect(track).toHaveBeenLastCalledWith('active_time', { page: '/', seconds: 30 });
+});
+
+test('direct mode batches milestones without sending a second Vercel event or sensitive URLs', () => {
+    jest.useFakeTimers();
+    process.env.NEXT_PUBLIC_BEHAVIOUR_ANALYTICS = 'direct';
+    const original = global.fetch;
+    const post = jest.fn().mockResolvedValue({});
+    global.fetch = post;
+    try {
+        history.replaceState({}, '', '/destinations/hampta-pass?returnUrl=private');
+        const hook = renderHook(() => useEngagement('/destinations/hampta-pass'));
+        measure('request_seen');
+        measure('request_clicked', { signedIn: false });
+        expect(post).not.toHaveBeenCalled();
+        jest.advanceTimersByTime(5000);
+        expect(post).toHaveBeenCalledTimes(1);
+        const [url, init] = post.mock.calls[0];
+        expect(url).toBe('/api/analytics/events');
+        expect(init).toMatchObject({ keepalive: true, credentials: 'omit', referrerPolicy: 'no-referrer' });
+        expect(init.body).not.toContain('private');
+        const { tab, events } = JSON.parse(init.body);
+        expect(events).toMatchObject([{ name: 'view' }, { name: 'request_seen', page: '/destinations/hampta-pass' },
+            { name: 'request_clicked', signedIn: false }]);
+        measure('active_time', { seconds: 5 });
+        window.dispatchEvent(new Event('pagehide'));
+        expect(JSON.parse(post.mock.calls[1][1].body).tab).toEqual(tab);
+        expect(track).not.toHaveBeenCalled();
+        hook.unmount();
+    } finally {
+        global.fetch = original;
+        history.replaceState({}, '', '/');
+    }
 });
