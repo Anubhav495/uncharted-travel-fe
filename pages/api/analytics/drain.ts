@@ -1,4 +1,5 @@
 import type { NextApiRequest, NextApiResponse } from 'next';
+import { saveEvents } from '@/lib/analytics/storage';
 import { normalize, signed } from '@/lib/analytics/drain';
 
 export const config = { api: { bodyParser: false } };
@@ -24,31 +25,12 @@ export default async function drain(req: NextApiRequest, res: NextApiResponse) {
         return res.status(400).end();
     }
     if (!Array.isArray(batch)) return res.status(400).end();
-    const rows = batch.map(item => normalize(item, project, secret)).filter(row => row !== null);
-    if (rows.length) {
-        try {
-            const { ANALYTICS_SUPABASE_URL: url, ANALYTICS_SUPABASE_SECRET_KEY: key } = process.env;
-            if (!url || !key || key === process.env.SUPABASE_SERVICE_ROLE_KEY) return res.status(503).end();
-            const endpoint = new URL('/rest/v1/analytics_events?on_conflict=id', url);
-            const travelUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
-            if (endpoint.protocol !== 'https:' || (travelUrl && endpoint.hostname === new URL(travelUrl).hostname)) {
-                return res.status(503).end();
-            }
-            const result = await fetch(endpoint, {
-                method: 'POST',
-                headers: {
-                    apikey: key,
-                    'Content-Type': 'application/json',
-                    Prefer: 'resolution=ignore-duplicates,return=minimal',
-                },
-                body: JSON.stringify(rows),
-                redirect: 'error',
-                signal: AbortSignal.timeout(6000),
-            });
-            if (!result.ok) return res.status(503).end();
-        } catch {
-            return res.status(503).end();
-        }
-    }
+    // Never link the same journey through both the Drain and the direct receiver.
+    const direct = process.env.NEXT_PUBLIC_BEHAVIOUR_ANALYTICS === 'direct';
+    const rows = batch
+        .filter(item => !direct || item?.schema === 'vercel.speed_insights.v1')
+        .map(item => normalize(item, project, secret))
+        .filter(row => row !== null);
+    if (!await saveEvents(rows)) return res.status(503).end();
     return res.status(204).end();
 }

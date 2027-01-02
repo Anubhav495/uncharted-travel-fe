@@ -76,3 +76,10 @@ test('never retries against the travel project during an analytics outage', asyn
     expect(request).toHaveBeenCalledTimes(1);
     expect(String(request.mock.calls[0][0])).toContain('https://analytics.example.org/');
 });
+
+test('direct mode drops Web Analytics Drain duplicates', async () => {
+    process.env.NEXT_PUBLIC_BEHAVIOUR_ANALYTICS = 'direct';
+    const request = jest.spyOn(global, 'fetch').mockRejectedValue(new Error('unexpected'));
+    expect(await deliver()).toBe(204);
+    expect(request).not.toHaveBeenCalled();
+});
