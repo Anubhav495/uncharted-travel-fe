@@ -1,8 +1,10 @@
+import { queueStep } from './direct';
 import { track } from '@vercel/analytics';
 import type { Milestone, Detail } from './events';
 
 export function enabled() {
-    return process.env.NEXT_PUBLIC_BEHAVIOUR_ANALYTICS === 'true'
+    const mode = process.env.NEXT_PUBLIC_BEHAVIOUR_ANALYTICS;
+    return (mode === 'true' || mode === 'direct')
         && typeof window !== 'undefined' && !location.pathname.startsWith('/admin/');
 }
 
@@ -31,7 +33,8 @@ interface Context {
 export function measure(event: Milestone, context: Context = {}) {
     if (!enabled()) return;
     try {
-        track(event, { ...context });
+        if (process.env.NEXT_PUBLIC_BEHAVIOUR_ANALYTICS === 'direct') queueStep(event, context);
+        else track(event, { ...context });
     } catch {
         // Telemetry is best effort, including when a content blocker replaces the SDK.
     }

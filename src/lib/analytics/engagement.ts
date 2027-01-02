@@ -1,4 +1,5 @@
 import { useEffect } from 'react';
+import { flushSteps, journeyPath, queueStep } from './direct';
 import { enabled, measure } from './client';
 import { milestones, type Milestone } from './events';
 
@@ -49,6 +50,7 @@ export function observeEngagement(page: string) {
         if (visible === active) return;
         if (!visible) {
             flush();
+            if (event.type === 'pagehide') flushSteps();
             timers.forEach(id => window.clearTimeout(id));
             timers.clear();
         } else {
@@ -97,8 +99,11 @@ export function observeEngagement(page: string) {
 
 export function useEngagement(path: string) {
     useEffect(() => {
-        if (enabled() && /^\/(destinations(\/[a-z0-9-]+(\/gallery)?)?|login|about|become-a-guide|community|dashboard|register\/guide)?$/.test(path)) {
-            return observeEngagement(path);
+        if (enabled() && journeyPath.test(path)) {
+            // A path marker orders the journey. Traffic totals still come only from Vercel.
+            const stop = observeEngagement(path);
+            if (process.env.NEXT_PUBLIC_BEHAVIOUR_ANALYTICS === 'direct') queueStep('view', { page: path });
+            return stop;
         }
     }, [path]);
 }

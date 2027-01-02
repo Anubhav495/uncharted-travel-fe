@@ -2,7 +2,7 @@ import { createHash, createHmac, timingSafeEqual } from 'node:crypto';
 import { treks } from '@/data/treks';
 import { details, milestones } from './events';
 
-const pages = new Set(['/', '/destinations', '/about', '/community', '/login', '/dashboard',
+export const pages = new Set(['/', '/destinations', '/about', '/community', '/login', '/dashboard',
     '/register/guide', '/become-a-guide', ...treks.flatMap(({ slug }) =>
         ['/destinations/' + slug, '/destinations/' + slug + '/gallery'])]);
 
